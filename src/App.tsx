@@ -3,6 +3,7 @@ import { AnimatePresence } from "framer-motion";
 import { exhibitBySlug, exhibits, type ExhibitSlug } from "./data/portfolio";
 import { parseHash, routeToHash, stepExhibit, type Route } from "./router/hash";
 import { createAnchorChannel } from "./scene/anchor";
+import { createStageMotion } from "./scene/stageMotion";
 import { Gallery } from "./scene/Gallery";
 import { CaseStudy } from "./ui/CaseStudy";
 import { Fallback } from "./ui/Fallback";
@@ -12,6 +13,10 @@ import { Profile } from "./ui/Profile";
 import { canUseWebGL } from "./webgl";
 
 const Stage = memo(Gallery);
+
+function initialSlug(route: Route): ExhibitSlug {
+  return route.view === "stage" ? route.slug : "morning-briefing";
+}
 
 function prefersReducedMotion() {
   if (typeof window.matchMedia !== "function") return false;
@@ -24,6 +29,9 @@ export function App() {
   // Lazy initializers: these run once. A plain useRef(canUseWebGL()) re-ran the probe on every render.
   const [webgl] = useState(canUseWebGL);
   const [anchor] = useState(createAnchorChannel);
+  const [motion] = useState(() =>
+    createStageMotion(exhibits.length, exhibits.findIndex((item) => item.slug === initialSlug(route))),
+  );
   const aim = useRef({ x: 0, y: 0 });
   const lastSlug = useRef<ExhibitSlug>("morning-briefing");
 
@@ -68,28 +76,90 @@ export function App() {
     return () => window.removeEventListener("pointermove", onMove);
   }, []);
 
+  // Keys, chevrons, the index and deep links all arrive as a route; the stage glides there.
+  const routeIndex = exhibits.findIndex((item) => item.slug === lastSlug.current);
   useEffect(() => {
-    let locked = false;
-    let timer = 0;
-    const onWheel = (event: WheelEvent) => {
-      const caseOpen = route.view === "stage" && route.caseOpen;
-      const profileOpen = route.view === "profile";
-      if (!shouldStepExhibit({ caseOpen, profileOpen, target: event.target })) return;
-      const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
-      if (Math.abs(delta) < 24 || locked) return;
-      locked = true;
-      timer = window.setTimeout(() => {
-        locked = false;
-      }, 900);
-      const slug = route.view === "stage" ? route.slug : lastSlug.current;
-      go({ view: "stage", slug: stepExhibit(slug, delta > 0 ? 1 : -1), caseOpen: false });
+    motion.goTo(routeIndex);
+  }, [motion, routeIndex]);
+
+  // Wheel and touch scrub the stage directly. A gesture moves one exhibit at most and
+  // settles when it ends, so trackpad momentum never skips past the next exhibit.
+  useEffect(() => {
+    let idle = 0;
+    const blocked = (target: EventTarget | null) =>
+      !shouldStepExhibit({
+        caseOpen: route.view === "stage" && route.caseOpen,
+        profileOpen: route.view === "profile",
+        target,
+      });
+    const show = (index: number) => {
+      const slug = exhibits[index].slug;
+      if (route.view !== "stage" || route.slug !== slug) go({ view: "stage", slug, caseOpen: false });
     };
+    const settle = () => show(motion.release());
+
+    const onWheel = (event: WheelEvent) => {
+      if (blocked(event.target)) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
+      const raw = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+      const delta = raw * unit;
+      if (delta === 0) return;
+      const starting = motion.state.gestureStart === null;
+      // A mouse wheel notch is one large event: treat it as a full step right away.
+      // A trackpad sends a stream of small ones: follow them.
+      const step = starting && Math.abs(delta) >= 50 ? Math.sign(delta) : delta / 650;
+      show(motion.drag(step));
+      window.clearTimeout(idle);
+      idle = window.setTimeout(settle, 170);
+    };
+
+    let lastX: number | null = null;
+    let startY = 0;
+    let startX = 0;
+    let horizontal: boolean | null = null;
+    const onTouchStart = (event: TouchEvent) => {
+      if (blocked(event.target) || event.touches.length !== 1) {
+        lastX = null;
+        return;
+      }
+      lastX = startX = event.touches[0].clientX;
+      startY = event.touches[0].clientY;
+      horizontal = null;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (lastX === null) return;
+      const touch = event.touches[0];
+      if (horizontal === null) {
+        const dx = Math.abs(touch.clientX - startX);
+        const dy = Math.abs(touch.clientY - startY);
+        if (dx < 8 && dy < 8) return;
+        horizontal = dx > dy;
+      }
+      if (!horizontal) return;
+      const step = -(touch.clientX - lastX) / Math.max(320, window.innerWidth * 0.7);
+      lastX = touch.clientX;
+      show(motion.drag(step));
+    };
+    const onTouchEnd = () => {
+      if (lastX === null) return;
+      lastX = null;
+      if (horizontal) settle();
+    };
+
     window.addEventListener("wheel", onWheel, { passive: true });
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchmove", onTouchMove, { passive: true });
+    window.addEventListener("touchend", onTouchEnd);
+    window.addEventListener("touchcancel", onTouchEnd);
     return () => {
       window.removeEventListener("wheel", onWheel);
-      window.clearTimeout(timer);
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchEnd);
+      window.clearTimeout(idle);
     };
-  }, [route, go]);
+  }, [route, go, motion]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -140,7 +210,7 @@ export function App() {
     <main className="relative h-full overflow-hidden bg-[#060708]">
       {webgl ? (
         <Stage
-          slug={exhibit.slug}
+          motion={motion}
           reducedMotion={reducedMotion}
           dimmed={caseOpen || profileOpen}
           pointer={aim}

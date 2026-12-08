@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExhibitSlug } from "../data/portfolio";
 import {
-  BRIEFING_STREAMS,
+  BRIEFING_SOURCES,
   TONE,
   buildSculpture,
   generateSculpture,
@@ -55,22 +55,18 @@ describe("particle sculptures", () => {
     }
   });
 
-  it("builds Morning Briefing as 19 streams around a dense core", () => {
-    const count = 6000;
-    const cloud = generateSculpture("morning-briefing", count);
-    let core = 0;
-    const sectors = new Set<number>();
-    for (let i = 0; i < count; i += 1) {
-      const [x, y, z] = [cloud[i * 3], cloud[i * 3 + 1], cloud[i * 3 + 2]];
-      const r = Math.hypot(x, y, z);
-      if (r < 0.32) core += 1;
-      if (Math.hypot(x, z) > 0.95) {
-        const angle = (Math.atan2(z, x) + Math.PI) / (Math.PI * 2);
-        sectors.add(Math.floor(angle * BRIEFING_STREAMS * 2));
-      }
+  it("builds Morning Briefing as a letter and envelope fed by 19 sources", () => {
+    const { positions, flow, tones } = buildSculpture("morning-briefing", 6000);
+    let onPage = 0;
+    let feeding = 0;
+    for (let i = 0; i < flow.length; i += 1) {
+      if (Math.abs(positions[i * 3]) < 0.5 && positions[i * 3 + 1] > -0.62 && positions[i * 3 + 1] < 0.52) onPage += 1;
+      if (flow[i] >= 0) feeding += 1;
     }
-    expect(core / count).toBeGreaterThan(0.25);
-    expect(sectors.size).toBeGreaterThanOrEqual(BRIEFING_STREAMS);
+    expect(BRIEFING_SOURCES).toBe(19);
+    expect(onPage / flow.length).toBeGreaterThan(0.3);
+    expect(feeding / flow.length).toBeGreaterThan(0.12);
+    expect(toneFraction(tones, TONE.amber)).toBeGreaterThan(0);
   });
 
   it("uses crimson for the breach only on Trust Boundary", () => {

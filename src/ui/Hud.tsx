@@ -5,7 +5,6 @@ import type { Route } from "../router/hash";
 import { stepExhibit } from "../router/hash";
 import type { AnchorChannel } from "../scene/anchor";
 import { ArrowRight, DoubleChevron } from "./icons";
-import { shouldStepExhibit } from "./nav";
 
 export type HudProps = {
   route: Route;
@@ -28,8 +27,6 @@ export function Hud({ route, exhibit, anchor, reducedMotion, onSelect, onOpenCas
   const profileOpen = route.view === "profile";
   const showCallout = stage && !caseOpen;
   const covered = caseOpen || profileOpen;
-
-  useSwipe({ caseOpen, profileOpen, slug: exhibit.slug, onSelect });
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 text-[var(--ink)]">
@@ -118,8 +115,8 @@ export function Hud({ route, exhibit, anchor, reducedMotion, onSelect, onOpenCas
             className="pointer-events-auto absolute bottom-20 left-5 right-5 md:bottom-auto md:left-[67%] md:right-auto md:top-[21%] md:w-[min(20rem,30vw)] xl:left-[70%]"
             initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 14, filter: "blur(6px)" }}
             animate={{ opacity: 1, x: 0, filter: "blur(0px)" }}
-            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: -8, filter: "blur(4px)" }}
-            transition={{ duration: reducedMotion ? 0.15 : 0.55, ease: EASE_OUT, delay: reducedMotion ? 0 : 0.05 }}
+            exit={reducedMotion ? { opacity: 0, transition: { duration: 0.1 } } : { opacity: 0, x: -6, transition: { duration: 0.16, ease: "easeIn" } }}
+            transition={{ duration: reducedMotion ? 0.15 : 0.5, ease: EASE_OUT }}
           >
             <ul className="flex flex-wrap gap-1.5" aria-label="Category and year">
               <li className="hud-chip">{exhibit.kicker}</li>
@@ -304,42 +301,6 @@ function Telemetry({ index }: { index: number }) {
       </p>
     </footer>
   );
-}
-
-function useSwipe({
-  caseOpen,
-  profileOpen,
-  slug,
-  onSelect,
-}: {
-  caseOpen: boolean;
-  profileOpen: boolean;
-  slug: ExhibitSlug;
-  onSelect: (slug: ExhibitSlug) => void;
-}) {
-  useEffect(() => {
-    let startX = 0;
-    let startY = 0;
-    const start = (event: TouchEvent) => {
-      const touch = event.changedTouches[0];
-      startX = touch.clientX;
-      startY = touch.clientY;
-    };
-    const end = (event: TouchEvent) => {
-      const touch = event.changedTouches[0];
-      const dx = touch.clientX - startX;
-      const dy = touch.clientY - startY;
-      if (Math.abs(dx) <= 48 || Math.abs(dx) <= Math.abs(dy)) return;
-      if (!shouldStepExhibit({ caseOpen, profileOpen, target: event.target })) return;
-      onSelect(stepExhibit(slug, dx < 0 ? 1 : -1));
-    };
-    window.addEventListener("touchstart", start, { passive: true });
-    window.addEventListener("touchend", end);
-    return () => {
-      window.removeEventListener("touchstart", start);
-      window.removeEventListener("touchend", end);
-    };
-  }, [caseOpen, profileOpen, slug, onSelect]);
 }
 
 function useBedfordClock() {
