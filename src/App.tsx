@@ -1,13 +1,15 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import { exhibitBySlug, exhibits, type ExhibitSlug } from "./data/portfolio";
-import { Gallery } from "./scene/Gallery";
 import { parseHash, routeToHash, stepExhibit, type Route } from "./router/hash";
-import { canUseWebGL } from "./webgl";
+import { createAnchorChannel } from "./scene/anchor";
+import { Gallery } from "./scene/Gallery";
 import { CaseStudy } from "./ui/CaseStudy";
 import { Fallback } from "./ui/Fallback";
 import { Hud } from "./ui/Hud";
 import { shouldStepExhibit } from "./ui/nav";
 import { Profile } from "./ui/Profile";
+import { canUseWebGL } from "./webgl";
 
 const Stage = memo(Gallery);
 
@@ -18,12 +20,12 @@ function prefersReducedMotion() {
 
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
-  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
-  const [readout, setReadout] = useState({ u: 0.5, v: 0.5 });
-  const [reducedMotion, setReducedMotion] = useState(() => prefersReducedMotion());
+  const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
+  // Lazy initializers: these run once. A plain useRef(canUseWebGL()) re-ran the probe on every render.
+  const [webgl] = useState(canUseWebGL);
+  const [anchor] = useState(createAnchorChannel);
   const aim = useRef({ x: 0, y: 0 });
   const lastSlug = useRef<ExhibitSlug>("morning-briefing");
-  const webgl = useRef(canUseWebGL());
 
   if (route.view === "stage") lastSlug.current = route.slug;
 
@@ -56,11 +58,11 @@ export function App() {
 
   useEffect(() => {
     const onMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
       const width = window.innerWidth || 1;
       const height = window.innerHeight || 1;
       aim.current.x = (event.clientX / width) * 2 - 1;
       aim.current.y = -((event.clientY / height) * 2 - 1);
-      setReadout({ u: event.clientX / width, v: event.clientY / height });
     };
     window.addEventListener("pointermove", onMove);
     return () => window.removeEventListener("pointermove", onMove);
@@ -68,24 +70,30 @@ export function App() {
 
   useEffect(() => {
     let locked = false;
+    let timer = 0;
     const onWheel = (event: WheelEvent) => {
       const caseOpen = route.view === "stage" && route.caseOpen;
       const profileOpen = route.view === "profile";
       if (!shouldStepExhibit({ caseOpen, profileOpen, target: event.target })) return;
-      if (Math.abs(event.deltaY) < 24 || locked) return;
+      const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+      if (Math.abs(delta) < 24 || locked) return;
       locked = true;
-      window.setTimeout(() => {
+      timer = window.setTimeout(() => {
         locked = false;
-      }, 650);
+      }, 900);
       const slug = route.view === "stage" ? route.slug : lastSlug.current;
-      go({ view: "stage", slug: stepExhibit(slug, event.deltaY > 0 ? 1 : -1), caseOpen: false });
+      go({ view: "stage", slug: stepExhibit(slug, delta > 0 ? 1 : -1), caseOpen: false });
     };
     window.addEventListener("wheel", onWheel, { passive: true });
-    return () => window.removeEventListener("wheel", onWheel);
+    return () => {
+      window.removeEventListener("wheel", onWheel);
+      window.clearTimeout(timer);
+    };
   }, [route, go]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target;
       const caseOpen = route.view === "stage" && route.caseOpen;
       const profileOpen = route.view === "profile";
@@ -98,6 +106,8 @@ export function App() {
       }
       if (target instanceof HTMLElement && target.closest("input, textarea, select")) return;
       if (event.key === "Enter" && route.view === "stage" && !caseOpen) {
+        // Let focused buttons and links do their own thing.
+        if (target instanceof HTMLElement && target.closest("button, a")) return;
         go({ view: "stage", slug, caseOpen: true });
         return;
       }
@@ -108,6 +118,7 @@ export function App() {
         go({ view: "stage", slug: stepExhibit(slug, direction), caseOpen: false });
         return;
       }
+      if (caseOpen || profileOpen) return;
       const digit = Number(event.key);
       if (digit >= 1 && digit <= 4) {
         go({ view: "stage", slug: exhibits[digit - 1].slug, caseOpen: false });
@@ -118,23 +129,22 @@ export function App() {
   }, [route, go]);
 
   const exhibit = exhibitBySlug(route.view === "stage" ? route.slug : lastSlug.current);
-  const dimmed = route.view === "profile" || (route.view === "stage" && route.caseOpen);
-  const onAnchor = useCallback((point: { x: number; y: number }) => {
-    setAnchor((current) => {
-      if (current && Math.abs(current.x - point.x) < 0.5 && Math.abs(current.y - point.y) < 0.5) return current;
-      return point;
-    });
-  }, []);
+  const caseOpen = route.view === "stage" && route.caseOpen;
+  const profileOpen = route.view === "profile";
+  const closeToStage = useCallback(
+    () => go({ view: "stage", slug: lastSlug.current, caseOpen: false }),
+    [go],
+  );
 
   return (
-    <main className="relative h-full overflow-hidden bg-[#07080a]">
-      {webgl.current ? (
+    <main className="relative h-full overflow-hidden bg-[#060708]">
+      {webgl ? (
         <Stage
           slug={exhibit.slug}
           reducedMotion={reducedMotion}
-          dimmed={dimmed}
-          pointer={aim.current}
-          onAnchor={onAnchor}
+          dimmed={caseOpen || profileOpen}
+          pointer={aim}
+          onAnchor={anchor.publish}
         />
       ) : (
         <Fallback />
@@ -142,18 +152,17 @@ export function App() {
       <Hud
         route={route}
         exhibit={exhibit}
-        pointer={readout}
-        anchor={anchor}
+        anchor={webgl ? anchor : null}
+        reducedMotion={reducedMotion}
         onSelect={(slug) => go({ view: "stage", slug, caseOpen: false })}
         onOpenCase={() => go({ view: "stage", slug: exhibit.slug, caseOpen: true })}
         onProfile={() => go({ view: "profile" })}
+        onProjects={closeToStage}
       />
-      {route.view === "stage" && route.caseOpen && (
-        <CaseStudy exhibit={exhibit} onClose={() => go({ view: "stage", slug: exhibit.slug, caseOpen: false })} />
-      )}
-      {route.view === "profile" && (
-        <Profile onClose={() => go({ view: "stage", slug: lastSlug.current, caseOpen: false })} />
-      )}
+      <AnimatePresence>
+        {caseOpen && <CaseStudy key={`case-${exhibit.slug}`} exhibit={exhibit} onClose={closeToStage} />}
+        {profileOpen && <Profile key="profile" onClose={closeToStage} />}
+      </AnimatePresence>
     </main>
   );
 }

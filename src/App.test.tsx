@@ -42,7 +42,7 @@ describe("App", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(window.location.hash).toBe("#/work/repcounter");
 
-    fireEvent.click(screen.getByRole("button", { name: /let's talk/i }));
+    fireEvent.click(screen.getByRole("button", { name: /let[’']s talk/i }));
     expect(window.location.hash).toBe("#/profile");
     expect(screen.getByText("andrewkarev7@gmail.com")).toBeInTheDocument();
     expect(screen.getByTestId("gallery")).toBeInTheDocument();

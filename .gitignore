@@ -5,3 +5,6 @@ dist
 *.local
 .vite
 coverage
+.playwright-mcp
+*.tsbuildinfo
+.impeccable/hook.cache.json

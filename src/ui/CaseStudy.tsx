@@ -1,69 +1,69 @@
-import { motion } from "framer-motion";
 import type { Exhibit } from "../data/portfolio";
-import { ExhibitDiagram } from "./diagrams";
+import { ExhibitDiagram, diagramTitle } from "./diagrams";
+import { Drawer } from "./Drawer";
+import { ArrowUpRight } from "./icons";
 
 export function CaseStudy({ exhibit, onClose }: { exhibit: Exhibit; onClose: () => void }) {
   return (
-    <motion.aside
-      data-scroll-lock
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="case-title"
-      initial={{ x: 36 }}
-      animate={{ x: 0 }}
-      exit={{ x: 24 }}
-      transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-      className="pointer-events-auto absolute inset-y-0 right-0 z-20 w-full overflow-y-auto border-l border-[#2a2d33] bg-[#0b0d11]/95 px-6 py-8 sm:w-[min(460px,92vw)] sm:px-8"
-    >
-      <div className="flex items-start justify-between gap-4">
-        <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#c4a574]">
-          {exhibit.kicker} · {exhibit.year}
-        </p>
-        <button type="button" className="text-[11px] uppercase tracking-[0.16em]" onClick={onClose}>
-          Close
-        </button>
-      </div>
-      <h2 id="case-title" className="mt-6 text-4xl font-medium tracking-[-0.03em]">
+    <Drawer labelledBy="case-title" widthClass="sm:w-[min(36rem,94vw)]" onClose={onClose}>
+      <ul className="flex flex-wrap gap-1.5" aria-label="Category and year">
+        <li className="hud-chip">{exhibit.kicker}</li>
+        <li className="hud-chip">{exhibit.year}</li>
+      </ul>
+      <h2
+        id="case-title"
+        className="font-display mt-4 text-[clamp(2.6rem,5vw,3.75rem)] font-light uppercase leading-[0.92] tracking-[0.01em] text-[var(--ink-bright)]"
+      >
         {exhibit.title}
       </h2>
-      <p className="mt-4 text-sm leading-6 text-[#d9d3c7]">{exhibit.summary}</p>
-      <dl className="mt-6 grid grid-cols-1 gap-3 border-y border-[#2a2d33] py-4">
+      <p className="mt-6 max-w-[34rem] text-[17px] leading-[1.6] text-[var(--ink)]">{exhibit.summary}</p>
+
+      <dl className="mt-9 grid grid-cols-2 border-t border-[var(--rule)] sm:grid-cols-3">
         {exhibit.metrics.map((metric) => (
-          <div key={metric.label} className="flex items-baseline justify-between gap-4">
-            <dt className="text-[11px] uppercase tracking-[0.14em] text-[#b7b1a6]">{metric.label}</dt>
-            <dd className="font-mono text-sm text-[#e7e1d6]">{metric.value}</dd>
+          <div key={metric.label} className="flex flex-col-reverse justify-end border-b border-[var(--rule)] py-4 pr-4">
+            <dt className="mt-1.5 text-[12.5px] leading-snug text-[var(--ink-dim)]">{metric.label}</dt>
+            <dd className="telemetry text-[15px] normal-case tracking-[0.02em] text-[var(--ink-bright)]">{metric.value}</dd>
           </div>
         ))}
       </dl>
+
       <Section title="Problem" body={exhibit.problem} />
       <Section title="Architecture" body={exhibit.architecture} />
       <Section title="Security and reliability" body={exhibit.security} />
-      <div className="mt-8">
-        <ExhibitDiagram key={exhibit.slug} diagram={exhibit.diagram} />
-      </div>
-      <ul className="mt-8 flex flex-wrap gap-3">
+
+      <section className="mt-12" aria-labelledby="diagram-title">
+        <h3 id="diagram-title" className="hud-label text-[var(--accent)]">
+          {diagramTitle(exhibit.diagram.kind)}
+        </h3>
+        <div className="mt-4 border border-[var(--rule)] bg-[rgba(255,255,255,0.015)] p-4 sm:p-5">
+          <ExhibitDiagram key={exhibit.slug} diagram={exhibit.diagram} />
+        </div>
+      </section>
+
+      <ul className="mt-10 flex flex-wrap gap-2.5">
         {exhibit.links.map((link) => (
           <li key={link.href}>
             <a
-              className="inline-block border border-[#c4a574] px-3 py-2 text-[11px] uppercase tracking-[0.16em]"
+              className="hud-label group inline-flex items-center gap-2.5 border border-[var(--rule-strong)] px-4 py-3 text-[var(--ink-bright)] no-underline transition-colors duration-300 hover:border-[var(--accent)] hover:text-[var(--accent)]"
               href={link.href}
               target="_blank"
               rel="noreferrer"
             >
               {link.label}
+              <ArrowUpRight className="transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
             </a>
           </li>
         ))}
       </ul>
-    </motion.aside>
+    </Drawer>
   );
 }
 
 function Section({ title, body }: { title: string; body: string }) {
   return (
-    <section className="mt-6">
-      <h3 className="text-[11px] uppercase tracking-[0.18em] text-[#c4a574]">{title}</h3>
-      <p className="mt-2 max-w-[62ch] text-sm leading-6 text-[#d9d3c7]">{body}</p>
+    <section className="mt-10">
+      <h3 className="hud-label text-[var(--accent)]">{title}</h3>
+      <p className="mt-3 max-w-[64ch] text-[15px] leading-[1.7] text-[var(--ink)]">{body}</p>
     </section>
   );
 }

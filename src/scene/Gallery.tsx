@@ -1,57 +1,168 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { useEffect, useMemo, useRef, useState, type JSX, type MutableRefObject } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { ExhibitSlug } from "../data/portfolio";
+import type { ScreenPoint } from "./anchor";
+import { Architecture, ROOM } from "./Architecture";
+import { Effects } from "./Effects";
 import { motionSettings } from "./motion";
-import { breachFlags, createParticleMaterial, recenter } from "./particles";
-import { generateSculpture, particleCount } from "./sculptures";
+import { createParticleGeometry, createParticleMaterial, retarget } from "./particles";
+import { buildSculpture, particleCount, type Sculpture } from "./sculptures";
 
 export type GalleryProps = {
   slug: ExhibitSlug;
   reducedMotion: boolean;
+  /** True while a case study or the profile covers the right side of the stage. */
   dimmed: boolean;
-  pointer: { x: number; y: number };
-  onAnchor: (point: { x: number; y: number }) => void;
+  /** Normalized pointer, -1..1 on both axes. Read every frame; never triggers a render. */
+  pointer: MutableRefObject<{ x: number; y: number }>;
+  onAnchor: (point: ScreenPoint) => void;
 };
 
-const galleryCamera = { position: [0, 1.32, 4.55] as [number, number, number], fov: 32, near: 0.1, far: 40 };
+const CAMERA = { position: [0, 1.3, 6.8] as [number, number, number], fov: 38, near: 0.1, far: 40 };
+const LOOK_Y = 1.7;
 
-function createGalleryRenderer(canvas: HTMLCanvasElement | OffscreenCanvas) {
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: true,
-    alpha: false,
-    powerPreference: "high-performance",
-    preserveDrawingBuffer: true,
-  });
-  renderer.setClearColor("#07080a", 1);
-  return renderer;
+/** Where the HUD callout line meets each sculpture, in sculpture space. */
+const ANCHORS: Record<ExhibitSlug, [number, number, number]> = {
+  "morning-briefing": [0.5, 0.42, 0.1],
+  speakwell: [0.3, 0.27, 0.1],
+  repcounter: [0.25, 0.36, 0.02],
+  "trust-boundary": [0.4, 0.4, 0.18],
+};
+
+function isLowPower() {
+  if (typeof window === "undefined") return false;
+  const narrow = window.innerWidth < 768;
+  const coarse = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+  return narrow || coarse;
 }
 
 export function Gallery(props: GalleryProps): JSX.Element {
+  const [lowPower] = useState(isLowPower);
   return (
-    <div className="h-full w-full">
-      <Canvas dpr={[1, 1.5]} camera={galleryCamera} gl={createGalleryRenderer}>
-        <color attach="background" args={["#07080a"]} />
-        <fog attach="fog" args={["#07080a", 7.5, 16]} />
-        <Stage {...props} />
+    <div className="absolute inset-0" data-testid="gallery-canvas">
+      <Canvas
+        dpr={[1, lowPower ? 1.5 : 1.75]}
+        camera={CAMERA}
+        gl={{ antialias: false, alpha: false, stencil: false, powerPreference: "high-performance" }}
+        onCreated={({ gl }) => {
+          gl.setClearColor("#060708", 1);
+          gl.toneMappingExposure = 1.05;
+        }}
+      >
+        <color attach="background" args={["#060708"]} />
+        <fog attach="fog" args={["#060708", 7, 17]} />
+        <Stage {...props} lowPower={lowPower} />
       </Canvas>
     </div>
   );
 }
 
-function Stage({ slug, reducedMotion, dimmed, pointer, onAnchor }: GalleryProps) {
+function Stage({
+  slug,
+  reducedMotion,
+  dimmed,
+  pointer,
+  onAnchor,
+  lowPower,
+}: GalleryProps & { lowPower: boolean }) {
+  const dim = useRef(dimmed ? 0 : 1);
+  const settings = motionSettings(reducedMotion);
+
+  useFrame((_, delta) => {
+    const goal = dimmed ? 0 : 1;
+    dim.current += (goal - dim.current) * (1 - Math.exp(-delta * 4));
+  });
+
+  return (
+    <>
+      <ambientLight intensity={0.05} />
+      <hemisphereLight args={["#1c222b", "#000000", 0.35]} />
+      <spotLight
+        position={[0, ROOM.canopyY - 0.1, 0]}
+        angle={0.5}
+        penumbra={0.75}
+        intensity={60}
+        distance={0}
+        decay={2}
+        color="#e4eaf3"
+      />
+      <directionalLight position={[-6, 4, -1]} intensity={0.18} color="#8fa3bd" />
+      <CameraRig pointer={pointer} parallax={settings.parallax} dimmed={dimmed} />
+      <Architecture lowPower={lowPower} dim={dim} still={reducedMotion} />
+      <ParticleSculpture slug={slug} reducedMotion={reducedMotion} dim={dim} onAnchor={onAnchor} />
+      <Effects lowPower={lowPower} still={reducedMotion} />
+    </>
+  );
+}
+
+function CameraRig({
+  pointer,
+  parallax,
+  dimmed,
+}: {
+  pointer: MutableRefObject<{ x: number; y: number }>;
+  parallax: number;
+  dimmed: boolean;
+}) {
+  const look = useMemo(() => new THREE.Vector3(0, LOOK_Y, 0), []);
+  const pan = useRef(0);
+  useFrame((state, delta) => {
+    const camera = state.camera as THREE.PerspectiveCamera;
+    const k = 1 - Math.exp(-delta * 3.2);
+    // With a drawer open on a wide screen, slide the view so the sculpture sits in the uncovered left part.
+    const wide = state.size.width >= 768;
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(CAMERA.fov / 2));
+    // On portrait screens, back away until about 3 m of the room fits across.
+    const distance = Math.max(CAMERA.position[2], 1.5 / (tanHalf * camera.aspect));
+    camera.position.z += (distance - camera.position.z) * k;
+    const halfWidth = distance * tanHalf * camera.aspect;
+    const goalPan = dimmed && wide ? halfWidth * 0.42 : 0;
+    pan.current += (goalPan - pan.current) * (1 - Math.exp(-delta * 2.6));
+
+    const x = pan.current + pointer.current.x * 0.38 * parallax;
+    const y = CAMERA.position[1] + pointer.current.y * 0.14 * parallax;
+    camera.position.x += (x - camera.position.x) * k;
+    camera.position.y += (y - camera.position.y) * k;
+    look.set(pan.current + pointer.current.x * 0.08 * parallax, LOOK_Y, 0);
+    camera.lookAt(look);
+  });
+  return null;
+}
+
+function ParticleSculpture({
+  slug,
+  reducedMotion,
+  dim,
+  onAnchor,
+}: {
+  slug: ExhibitSlug;
+  reducedMotion: boolean;
+  dim: MutableRefObject<number>;
+  onAnchor: (point: ScreenPoint) => void;
+}) {
   const [count, setCount] = useState(() => particleCount(window.innerWidth));
+  const cache = useMemo(() => new Map<ExhibitSlug, Sculpture>(), [count]);
+  const sculpture = (which: ExhibitSlug) => {
+    let hit = cache.get(which);
+    if (!hit) {
+      hit = buildSculpture(which, count);
+      cache.set(which, hit);
+    }
+    return hit;
+  };
+
+  // Rebuilt only when the particle budget changes; slug changes morph the existing buffers.
+  const geometry = useMemo(() => createParticleGeometry(sculpture(slug)), [count]);
   const material = useMemo(() => createParticleMaterial(), []);
-  const geometry = useMemo(() => buildGeometry(slug, count), [count]);
-  const pointerRef = useRef(pointer);
-  const anchorRef = useRef(onAnchor);
+  const shown = useRef<{ slug: ExhibitSlug; geometry: THREE.BufferGeometry }>({ slug, geometry });
+  const group = useRef<THREE.Group>(null);
+  const anchorLocal = useMemo(() => new THREE.Vector3(), []);
+  const time = useRef(0);
   const reducedRef = useRef(reducedMotion);
-  const slugRef = useRef(slug);
-  const anchor = useMemo(() => new THREE.Vector3(0.48, 1.48, 0.05), []);
-  pointerRef.current = pointer;
-  anchorRef.current = onAnchor;
   reducedRef.current = reducedMotion;
+  const anchorRef = useRef(onAnchor);
+  anchorRef.current = onAnchor;
 
   useEffect(() => {
     const onResize = () => setCount(particleCount(window.innerWidth));
@@ -60,147 +171,48 @@ function Stage({ slug, reducedMotion, dimmed, pointer, onAnchor }: GalleryProps)
   }, []);
 
   useEffect(() => {
-    if (slugRef.current === slug) return;
-    const position = geometry.getAttribute("position") as THREE.BufferAttribute;
-    const target = geometry.getAttribute("aTarget") as THREE.BufferAttribute;
-    const fromBreach = geometry.getAttribute("aFromBreach") as THREE.BufferAttribute;
-    const toBreach = geometry.getAttribute("aToBreach") as THREE.BufferAttribute;
-    (position.array as Float32Array).set(target.array as Float32Array);
-    (fromBreach.array as Float32Array).set(toBreach.array as Float32Array);
-    const raw = generateSculpture(slug, count);
-    (target.array as Float32Array).set(recenter(raw));
-    (toBreach.array as Float32Array).set(breachFlags(raw));
-    position.needsUpdate = true;
-    target.needsUpdate = true;
-    fromBreach.needsUpdate = true;
-    toBreach.needsUpdate = true;
+    if (shown.current.geometry !== geometry) {
+      shown.current = { slug, geometry };
+      material.uniforms.uMorph.value = 1;
+      return;
+    }
+    if (shown.current.slug === slug) return;
+    retarget(geometry, sculpture(slug), material.uniforms.uMorph.value);
     material.uniforms.uMorph.value = 0;
-    slugRef.current = slug;
-  }, [slug, count, geometry, material]);
+    shown.current = { slug, geometry };
+  }, [slug, geometry, material]);
 
+  useEffect(() => () => geometry.dispose(), [geometry]);
   useEffect(() => () => material.dispose(), [material]);
 
   useFrame((state, delta) => {
-    const settings = motionSettings(reducedRef.current);
-    const morph = material.uniforms.uMorph;
-    if (morph.value < 1) morph.value = Math.min(1, morph.value + delta / 0.9);
-    material.uniforms.uTime.value += delta;
-    material.uniforms.uTurbulence.value = settings.turbulence;
-    material.uniforms.uPixelRatio.value = state.gl.getPixelRatio();
+    const reduced = reducedRef.current;
+    const settings = motionSettings(reduced);
+    const u = material.uniforms;
+    const duration = reduced ? 0.35 : 1.9;
+    if (u.uMorph.value < 1) u.uMorph.value = Math.min(1, u.uMorph.value + delta / duration);
+    if (!reduced) time.current += delta;
+    u.uTime.value = time.current;
+    u.uTurbulence.value = settings.turbulence;
+    u.uPixelRatio.value = state.gl.getPixelRatio();
+    u.uDim.value = 0.38 + dim.current * 0.62;
+    // One curl every 2.8 s: arm straight → bent → straight.
+    u.uCurl.value = reduced ? 1.2 : 1.15 - 1.15 * Math.cos((time.current * Math.PI * 2) / 2.8);
 
-    const camera = state.camera;
-    const aimX = pointerRef.current.x * 0.42 * settings.parallax;
-    const aimY = 1.32 + pointerRef.current.y * 0.16 * settings.parallax;
-    camera.position.x = THREE.MathUtils.lerp(camera.position.x, aimX, 0.06);
-    camera.position.y = THREE.MathUtils.lerp(camera.position.y, aimY, 0.06);
-    camera.lookAt(0, 1.18, 0);
-
-    anchor.project(camera);
-    const width = state.size.width;
-    const height = state.size.height;
+    const g = group.current;
+    if (!g) return;
+    g.rotation.y = reduced ? -0.12 : -0.12 + Math.sin(time.current * 0.16) * 0.22;
+    g.updateMatrixWorld();
+    anchorLocal.set(...ANCHORS[shown.current.slug]).applyMatrix4(g.matrixWorld).project(state.camera);
     anchorRef.current({
-      x: (anchor.x * 0.5 + 0.5) * width,
-      y: (-anchor.y * 0.5 + 0.5) * height,
+      x: (anchorLocal.x * 0.5 + 0.5) * state.size.width,
+      y: (-anchorLocal.y * 0.5 + 0.5) * state.size.height,
     });
   });
 
-  const glow = dimmed ? 0.35 : 1;
-
   return (
-    <>
-      <ambientLight intensity={0.55 * glow} />
-      <directionalLight position={[0.2, 4.2, 1.2]} intensity={4.2 * glow} color="#f4f1ea" />
-      <spotLight
-        position={[3.4, 2.4, 1.4]}
-        angle={0.55}
-        penumbra={0.85}
-        intensity={18 * glow}
-        color="#c4a574"
-        distance={12}
-      />
-      <Room />
-      <Canopy />
-      <points geometry={geometry} material={material} position={[0, 1.22, 0]} />
-    </>
-  );
-}
-
-function buildGeometry(slug: ExhibitSlug, count: number) {
-  const raw = generateSculpture(slug, count);
-  const centered = recenter(raw);
-  const flags = breachFlags(raw);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(centered.slice(), 3));
-  geometry.setAttribute("aTarget", new THREE.BufferAttribute(centered.slice(), 3));
-  geometry.setAttribute("aFromBreach", new THREE.BufferAttribute(flags.slice(), 1));
-  geometry.setAttribute("aToBreach", new THREE.BufferAttribute(flags.slice(), 1));
-  return geometry;
-}
-
-function Room() {
-  return (
-    <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
-        <planeGeometry args={[24, 24]} />
-        <meshStandardMaterial color="#2c3038" roughness={0.55} metalness={0.25} />
-      </mesh>
-      <mesh position={[0, 0.16, 0]}>
-        <boxGeometry args={[2.35, 0.32, 1.7]} />
-        <meshStandardMaterial color="#14161b" roughness={0.42} metalness={0.48} />
-      </mesh>
-      <mesh position={[0, 1.7, -3.6]}>
-        <planeGeometry args={[16, 5.2]} />
-        <meshStandardMaterial color="#0b0d11" roughness={1} />
-      </mesh>
-      <mesh position={[4.5, 1.6, -0.2]} rotation={[0, -Math.PI / 2, 0]}>
-        <planeGeometry args={[8, 4.4]} />
-        <meshStandardMaterial color="#14110e" roughness={0.95} />
-      </mesh>
-      <mesh position={[4.46, 1.55, -0.15]} rotation={[0, -Math.PI / 2, 0]}>
-        <planeGeometry args={[1.15, 2.05]} />
-        <meshStandardMaterial color="#c4a574" emissive="#c4a574" emissiveIntensity={0.35} />
-      </mesh>
-      {Array.from({ length: 7 }, (_, index) => (
-        <mesh key={index} position={[-3.35, 1.55, -2.4 + index * 0.7]}>
-          <boxGeometry args={[0.045, 3.3, 0.08]} />
-          <meshStandardMaterial color="#101216" roughness={0.8} />
-        </mesh>
-      ))}
-    </group>
-  );
-}
-
-function Canopy() {
-  const { filaments, studs } = useMemo(() => {
-    const drops: number[] = [];
-    const dots: number[] = [];
-    for (let x = 0; x < 10; x += 1) {
-      for (let z = 0; z < 10; z += 1) {
-        const px = (x - 4.5) * 0.16;
-        const pz = (z - 4.5) * 0.16;
-        dots.push(px, 2.82, pz);
-        drops.push(px, 2.8, pz, px, 1.85, pz);
-      }
-    }
-    const filamentGeometry = new THREE.BufferGeometry();
-    filamentGeometry.setAttribute("position", new THREE.Float32BufferAttribute(drops, 3));
-    const studGeometry = new THREE.BufferGeometry();
-    studGeometry.setAttribute("position", new THREE.Float32BufferAttribute(dots, 3));
-    return { filaments: filamentGeometry, studs: studGeometry };
-  }, []);
-
-  return (
-    <group>
-      <mesh position={[0, 2.9, 0]}>
-        <boxGeometry args={[1.85, 0.05, 1.85]} />
-        <meshStandardMaterial color="#1b1e24" metalness={0.4} roughness={0.45} />
-      </mesh>
-      <lineSegments geometry={filaments}>
-        <lineBasicMaterial color="#d7dde6" transparent opacity={0.28} />
-      </lineSegments>
-      <points geometry={studs}>
-        <pointsMaterial color="#f7f4ee" size={0.025} sizeAttenuation />
-      </points>
+    <group ref={group} position={[0, ROOM.sculptureY, 0]}>
+      <points geometry={geometry} material={material} frustumCulled={false} />
     </group>
   );
 }
