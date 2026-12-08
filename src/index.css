@@ -10,6 +10,7 @@ body,
   height: 100%;
   background: #07080a;
   color: #e7e1d6;
+  color-scheme: dark;
   font-family: "Familjen Grotesk", "Avenir Next", sans-serif;
   overflow: hidden;
 }

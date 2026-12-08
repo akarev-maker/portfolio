@@ -9,9 +9,9 @@ export function CaseStudy({ exhibit, onClose }: { exhibit: Exhibit; onClose: () 
       role="dialog"
       aria-modal="true"
       aria-labelledby="case-title"
-      initial={{ x: 40, opacity: 0 }}
-      animate={{ x: 0, opacity: 1 }}
-      exit={{ x: 28, opacity: 0 }}
+      initial={{ x: 36 }}
+      animate={{ x: 0 }}
+      exit={{ x: 24 }}
       transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
       className="pointer-events-auto absolute inset-y-0 right-0 z-20 w-full overflow-y-auto border-l border-[#2a2d33] bg-[#0b0d11]/95 px-6 py-8 sm:w-[min(460px,92vw)] sm:px-8"
     >

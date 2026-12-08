@@ -142,13 +142,13 @@ export function Hud({ route, exhibit, onSelect, onOpenCase, onProfile, pointer, 
       {showCallout && (
         <article
           ref={cardRef}
-          className="pointer-events-auto absolute bottom-16 left-4 right-4 md:bottom-auto md:left-auto md:right-16 md:top-[34%] md:w-72"
+          className="pointer-events-auto absolute bottom-20 left-4 right-4 md:bottom-auto md:left-auto md:right-10 md:top-[32%] md:w-60"
         >
           <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#c4a574]">
             {exhibit.kicker}
             <span className="text-[#8d887e]"> · {exhibit.year}</span>
           </p>
-          <h1 className="mt-3 text-4xl font-medium tracking-[-0.04em] md:text-5xl">{exhibit.title}</h1>
+          <h1 className="mt-3 text-[2.5rem] font-medium leading-[0.95] tracking-[-0.04em]">{exhibit.title}</h1>
           <button
             type="button"
             className="mt-5 text-[11px] uppercase tracking-[0.18em]"

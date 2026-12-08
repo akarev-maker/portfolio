@@ -29,7 +29,8 @@ export function createParticleMaterial(): THREE.ShaderMaterial {
         pos.z += sin(position.x * 7.0 + uTime) * 0.12 * scatter;
         vec4 mv = modelViewMatrix * vec4(pos, 1.0);
         gl_Position = projectionMatrix * mv;
-        gl_PointSize = max(1.25, 26.0 * uPixelRatio / -mv.z);
+        float depth = max(-mv.z, 0.35);
+        gl_PointSize = min(12.0, max(1.4, 18.0 * uPixelRatio / depth));
         vBreach = mix(aFromBreach, aToBreach, t);
       }
     `,

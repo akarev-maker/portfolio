@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { MeshReflectorMaterial } from "@react-three/drei";
 import * as THREE from "three";
 import type { ExhibitSlug } from "../data/portfolio";
 import { motionSettings } from "./motion";
@@ -15,14 +14,24 @@ export type GalleryProps = {
   onAnchor: (point: { x: number; y: number }) => void;
 };
 
+const galleryCamera = { position: [0, 1.32, 4.55] as [number, number, number], fov: 32, near: 0.1, far: 40 };
+
+function createGalleryRenderer(canvas: HTMLCanvasElement | OffscreenCanvas) {
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    alpha: false,
+    powerPreference: "high-performance",
+    preserveDrawingBuffer: true,
+  });
+  renderer.setClearColor("#07080a", 1);
+  return renderer;
+}
+
 export function Gallery(props: GalleryProps): JSX.Element {
   return (
     <div className="h-full w-full">
-      <Canvas
-        dpr={[1, 2]}
-        camera={{ position: [0, 1.32, 4.55], fov: 32, near: 0.1, far: 40 }}
-        gl={{ antialias: true, alpha: false }}
-      >
+      <Canvas dpr={[1, 1.5]} camera={galleryCamera} gl={createGalleryRenderer}>
         <color attach="background" args={["#07080a"]} />
         <fog attach="fog" args={["#07080a", 7.5, 16]} />
         <Stage {...props} />
@@ -99,8 +108,8 @@ function Stage({ slug, reducedMotion, dimmed, pointer, onAnchor }: GalleryProps)
 
   return (
     <>
-      <ambientLight intensity={0.18 * glow} />
-      <directionalLight position={[0.2, 4.2, 1.2]} intensity={2.4 * glow} color="#f4f1ea" />
+      <ambientLight intensity={0.55 * glow} />
+      <directionalLight position={[0.2, 4.2, 1.2]} intensity={4.2 * glow} color="#f4f1ea" />
       <spotLight
         position={[3.4, 2.4, 1.4]}
         angle={0.55}
@@ -133,16 +142,7 @@ function Room() {
     <group>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
         <planeGeometry args={[24, 24]} />
-        <MeshReflectorMaterial
-          mirror={0.28}
-          blur={[280, 80]}
-          resolution={512}
-          mixBlur={1}
-          mixStrength={0.55}
-          roughness={0.9}
-          metalness={0.35}
-          color="#0c0d10"
-        />
+        <meshStandardMaterial color="#2c3038" roughness={0.55} metalness={0.25} />
       </mesh>
       <mesh position={[0, 0.16, 0]}>
         <boxGeometry args={[2.35, 0.32, 1.7]} />

@@ -47,4 +47,14 @@ describe("App", () => {
     expect(screen.getByText("andrewkarev7@gmail.com")).toBeInTheDocument();
     expect(screen.getByTestId("gallery")).toBeInTheDocument();
   });
+
+  it("closes the case study with Escape while the exercise select is focused", () => {
+    webgl.enabled = true;
+    window.location.hash = "#/work/repcounter/case";
+    render(<App />);
+    const select = screen.getByRole("combobox", { name: /exercise/i });
+    select.focus();
+    fireEvent.keyDown(select, { key: "Escape" });
+    expect(window.location.hash).toBe("#/work/repcounter");
+  });
 });

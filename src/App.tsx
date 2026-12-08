@@ -87,7 +87,6 @@ export function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
-      if (target instanceof HTMLElement && target.closest("input, textarea, select")) return;
       const caseOpen = route.view === "stage" && route.caseOpen;
       const profileOpen = route.view === "profile";
       const slug = route.view === "stage" ? route.slug : lastSlug.current;
@@ -97,6 +96,7 @@ export function App() {
         else if (profileOpen) go({ view: "stage", slug: lastSlug.current, caseOpen: false });
         return;
       }
+      if (target instanceof HTMLElement && target.closest("input, textarea, select")) return;
       if (event.key === "Enter" && route.view === "stage" && !caseOpen) {
         go({ view: "stage", slug, caseOpen: true });
         return;
