@@ -18,6 +18,8 @@ export type Sculpture = {
   flow: Float32Array;
   /** 0..1 share of the curl rotation applied around CURL_PIVOT and CURL_AXIS; 0 means static. */
   rig: Float32Array;
+  /** 0..1 bar position around VOICE_RING; the shader stretches the bar with a speaking voice. -1 means static. */
+  voice: Float32Array;
 };
 
 export function particleCount(viewportWidth: number): number {
@@ -59,6 +61,7 @@ class Cloud {
   readonly tones: Float32Array;
   readonly flow: Float32Array;
   readonly rig: Float32Array;
+  readonly voice: Float32Array;
   readonly rand: () => number;
   index = 0;
 
@@ -67,6 +70,7 @@ class Cloud {
     this.tones = new Float32Array(count);
     this.flow = new Float32Array(count).fill(-1);
     this.rig = new Float32Array(count);
+    this.voice = new Float32Array(count).fill(-1);
     this.rand = mulberry32(seed);
   }
 
@@ -78,7 +82,7 @@ class Cloud {
     return Math.floor(this.count * fraction);
   }
 
-  add(x: number, y: number, z: number, tone: number = TONE.silver, flow = -1, rig = 0) {
+  add(x: number, y: number, z: number, tone: number = TONE.silver, flow = -1, rig = 0, voice = -1) {
     if (this.full) return;
     const i = this.index;
     this.positions[i * 3] = x;
@@ -87,6 +91,7 @@ class Cloud {
     this.tones[i] = tone;
     this.flow[i] = flow;
     this.rig[i] = rig;
+    this.voice[i] = voice;
     this.index += 1;
   }
 
@@ -109,12 +114,13 @@ class Cloud {
         this.tones[src],
         this.flow[src],
         this.rig[src],
+        this.voice[src],
       );
     }
   }
 
   result(): Sculpture {
-    return { positions: this.positions, tones: this.tones, flow: this.flow, rig: this.rig };
+    return { positions: this.positions, tones: this.tones, flow: this.flow, rig: this.rig, voice: this.voice };
   }
 }
 
@@ -342,12 +348,14 @@ function briefing(c: Cloud) {
 }
 
 /* ---------------------------------------------------------------------------
- * 02 SpeakWell: a studio microphone inside the interview clock. Sound arcs
- * leave the capsule on both sides; the amber arc is the server-owned timer.
+ * 02 SpeakWell: a studio microphone haloed by a live voice. A ring of bars
+ * around the capsule moves like someone talking (syllables, phrases, pauses);
+ * the shader animates it from VOICE_RING. The tips of the bars are amber.
  * ------------------------------------------------------------------------- */
-export const SPEAKWELL_MINUTES = 45;
-
 const MIC = { center: [0, 0.3, 0] as Vec3, radius: 0.155, half: 0.13 };
+
+/** The voice ring around the capsule: bars start at `inner` and stretch up to `length` outward. */
+export const VOICE_RING = { center: [0, 0.3, -0.02] as Vec3, inner: 0.33, length: 0.42, bars: 92 };
 
 /** Point on the capsule surface: y in [-half - radius, half + radius] around the capsule centre. */
 function capsulePoint(y: number, angle: number, inset = 0): Vec3 {
@@ -418,41 +426,42 @@ function speakwell(c: Cloud) {
     c.add(Math.cos(a) * r, -0.55 + (rim ? c.gauss(0.004) : 0), Math.sin(a) * r, rim ? TONE.silver : TONE.dim);
   }
 
-  // Sound arcs, three on each side. Pulses travel outward.
-  const arcs = c.share(0.15);
-  for (let k = 0; k < arcs; k += 1) {
-    const ring = Math.floor(rand() * 3);
-    const side = rand() < 0.5 ? 0 : Math.PI;
-    const a = side + (rand() * 2 - 1) * 0.56;
-    const r = 0.31 + ring * 0.1;
-    c.add(center[0] + Math.cos(a) * r, center[1] + Math.sin(a) * r, c.gauss(0.006), TONE.silver, ring / 3 + rand() * 0.05);
+  // The voice ring. The bottom of the circle stays open for the stem.
+  const ring = VOICE_RING;
+  const bars: number[] = [];
+  for (let b = 0; b < ring.bars; b += 1) {
+    const w = b / ring.bars;
+    if (Math.abs(w - 0.5) > 0.085) bars.push(w);
   }
-
-  // The interview clock: a ring with 45 minute ticks and an amber progress arc.
-  const dial = { center: [0, 0.04, -0.16] as Vec3, radius: 0.8 };
-  const ring = c.share(0.06);
-  for (let k = 0; k < ring; k += 1) {
-    const a = rand() * Math.PI * 2;
-    c.add(dial.center[0] + Math.cos(a) * dial.radius, dial.center[1] + Math.sin(a) * dial.radius, dial.center[2] + c.gauss(0.003));
+  const barPoint = (w: number, f: number, spread: number): Vec3 => {
+    const a = Math.PI / 2 - w * Math.PI * 2;
+    const r = ring.inner + f * ring.length;
+    const across = c.gauss(spread);
+    return [
+      ring.center[0] + Math.cos(a) * r - Math.sin(a) * across,
+      ring.center[1] + Math.sin(a) * r + Math.cos(a) * across,
+      ring.center[2] + c.gauss(0.004),
+    ];
+  };
+  const body = c.share(0.3);
+  for (let k = 0; k < body; k += 1) {
+    const w = bars[Math.floor(rand() * bars.length)];
+    c.add(...barPoint(w, rand(), 0.0034), TONE.silver, -1, 0, w);
   }
-  const ticks = c.share(0.06);
-  for (let k = 0; k < ticks; k += 1) {
-    const minute = Math.floor(rand() * SPEAKWELL_MINUTES);
-    const a = Math.PI / 2 - (minute / SPEAKWELL_MINUTES) * Math.PI * 2;
-    const long = minute % 5 === 0;
-    const r = dial.radius - 0.012 - rand() * (long ? 0.07 : 0.035);
-    c.add(dial.center[0] + Math.cos(a) * r, dial.center[1] + Math.sin(a) * r, dial.center[2], long ? TONE.silver : TONE.dim);
+  const tips = c.share(0.06);
+  for (let k = 0; k < tips; k += 1) {
+    const w = bars[Math.floor(rand() * bars.length)];
+    c.add(...barPoint(w, 0.965 + rand() * 0.035, 0.004), TONE.amber, -1, 0, w);
   }
-  while (!c.full) {
-    if (rand() < 0.5) {
-      const f = rand() * 0.62;
-      const a = Math.PI / 2 - f * Math.PI * 2;
-      const r = dial.radius - 0.11 + c.gauss(0.004);
-      c.add(dial.center[0] + Math.cos(a) * r, dial.center[1] + Math.sin(a) * r, dial.center[2], TONE.amber, f / 0.62);
-    } else {
-      c.add(...capsulePoint((rand() * 2 - 1) * span, rand() * Math.PI * 2));
-    }
+  // A faint baseline circle the bars rise from.
+  const baseline = c.share(0.03);
+  for (let k = 0; k < baseline; k += 1) {
+    const w = bars[Math.floor(rand() * bars.length)] + (rand() - 0.5) / ring.bars;
+    const a = Math.PI / 2 - w * Math.PI * 2;
+    const r = ring.inner - 0.022 + c.gauss(0.002);
+    c.add(ring.center[0] + Math.cos(a) * r, ring.center[1] + Math.sin(a) * r, ring.center[2], TONE.dim);
   }
+  while (!c.full) c.add(...capsulePoint((rand() * 2 - 1) * span, rand() * Math.PI * 2));
 }
 
 /* ---------------------------------------------------------------------------

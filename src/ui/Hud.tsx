@@ -212,6 +212,7 @@ function CalloutLine({
   const dotRef = useRef<SVGCircleElement>(null);
   const ringRef = useRef<SVGCircleElement>(null);
   const groupRef = useRef<SVGGElement>(null);
+  const fadeRef = useRef<SVGGElement>(null);
 
   useLayoutEffect(() => {
     let shown: { x: number; y: number } | null = null;
@@ -241,6 +242,7 @@ function CalloutLine({
         return;
       }
       group.style.visibility = "visible";
+      if (fadeRef.current) fadeRef.current.style.opacity = String(point.presence ?? 1);
       line.setAttribute("points", `${shown.x},${shown.y} ${elbow},${y} ${end},${y}`);
       for (const circle of [dotRef.current, ringRef.current]) {
         circle.setAttribute("cx", String(shown.x));
@@ -257,9 +259,11 @@ function CalloutLine({
   return (
     <svg className="absolute inset-0 hidden h-full w-full md:block" aria-hidden="true">
       <g ref={groupRef} style={{ transition: "opacity 600ms cubic-bezier(0.16,1,0.3,1)", opacity: 0 }}>
-        <polyline ref={lineRef} fill="none" stroke="rgba(226,230,236,0.62)" strokeWidth="1" />
-        <circle ref={ringRef} r="5.5" fill="none" stroke="rgba(226,230,236,0.35)" strokeWidth="1" />
-        <circle ref={dotRef} r="2" fill="#eef1f5" />
+        <g ref={fadeRef}>
+          <polyline ref={lineRef} fill="none" stroke="rgba(226,230,236,0.62)" strokeWidth="1" />
+          <circle ref={ringRef} r="5.5" fill="none" stroke="rgba(226,230,236,0.35)" strokeWidth="1" />
+          <circle ref={dotRef} r="2" fill="#eef1f5" />
+        </g>
       </g>
     </svg>
   );

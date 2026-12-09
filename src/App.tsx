@@ -14,6 +14,9 @@ import { canUseWebGL } from "./webgl";
 
 const Stage = memo(Gallery);
 
+/** Wheel distance, in pixels, that carries the stage from one exhibit to the next. */
+const WHEEL_PER_EXHIBIT = 800;
+
 function initialSlug(route: Route): ExhibitSlug {
   return route.view === "stage" ? route.slug : "morning-briefing";
 }
@@ -82,21 +85,29 @@ export function App() {
     motion.goTo(routeIndex);
   }, [motion, routeIndex]);
 
-  // Wheel and touch scrub the stage directly. A gesture moves one exhibit at most and
-  // settles when it ends, so trackpad momentum never skips past the next exhibit.
+  // Wheel and touch scrub the stage directly: the sculpture comes apart as you scroll and
+  // the next one gathers as you keep going. Letting go glides to a whole exhibit.
+  // The handlers read the route through a ref: re-subscribing on every route change
+  // (which happens mid-scroll) would drop the pending settle timer and leave the stage stuck between exhibits.
+  const routeRef = useRef(route);
+  routeRef.current = route;
   useEffect(() => {
     let idle = 0;
-    const blocked = (target: EventTarget | null) =>
-      !shouldStepExhibit({
+    let direction = 0;
+    const blocked = (target: EventTarget | null) => {
+      const route = routeRef.current;
+      return !shouldStepExhibit({
         caseOpen: route.view === "stage" && route.caseOpen,
         profileOpen: route.view === "profile",
         target,
       });
+    };
     const show = (index: number) => {
+      const route = routeRef.current;
       const slug = exhibits[index].slug;
       if (route.view !== "stage" || route.slug !== slug) go({ view: "stage", slug, caseOpen: false });
     };
-    const settle = () => show(motion.release());
+    const settle = () => show(motion.release(direction));
 
     const onWheel = (event: WheelEvent) => {
       if (blocked(event.target)) return;
@@ -104,13 +115,11 @@ export function App() {
       const raw = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
       const delta = raw * unit;
       if (delta === 0) return;
-      const starting = motion.state.gestureStart === null;
-      // A mouse wheel notch is one large event: treat it as a full step right away.
-      // A trackpad sends a stream of small ones: follow them.
-      const step = starting && Math.abs(delta) >= 50 ? Math.sign(delta) : delta / 650;
-      show(motion.drag(step));
+      direction = Math.sign(delta);
+      // About one full trackpad swipe, or eight mouse-wheel notches, per exhibit.
+      show(motion.scrub(delta / WHEEL_PER_EXHIBIT));
       window.clearTimeout(idle);
-      idle = window.setTimeout(settle, 170);
+      idle = window.setTimeout(settle, 240);
     };
 
     let lastX: number | null = null;
@@ -125,6 +134,8 @@ export function App() {
       lastX = startX = event.touches[0].clientX;
       startY = event.touches[0].clientY;
       horizontal = null;
+      direction = 0;
+      window.clearTimeout(idle);
     };
     const onTouchMove = (event: TouchEvent) => {
       if (lastX === null) return;
@@ -136,9 +147,11 @@ export function App() {
         horizontal = dx > dy;
       }
       if (!horizontal) return;
-      const step = -(touch.clientX - lastX) / Math.max(320, window.innerWidth * 0.7);
+      const dx = touch.clientX - lastX;
       lastX = touch.clientX;
-      show(motion.drag(step));
+      if (dx === 0) return;
+      direction = -Math.sign(dx);
+      show(motion.scrub(-dx / Math.max(320, window.innerWidth * 0.85)));
     };
     const onTouchEnd = () => {
       if (lastX === null) return;
@@ -159,7 +172,7 @@ export function App() {
       window.removeEventListener("touchcancel", onTouchEnd);
       window.clearTimeout(idle);
     };
-  }, [route, go, motion]);
+  }, [go, motion]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

@@ -21,11 +21,12 @@ describe("particle sculptures", () => {
 
   it("fills every slot with a finite point inside the plinth radius", () => {
     for (const slug of slugs) {
-      const { positions, tones, flow, rig } = buildSculpture(slug, 3000);
+      const { positions, tones, flow, rig, voice } = buildSculpture(slug, 3000);
       expect(positions).toHaveLength(9000);
       expect(tones).toHaveLength(3000);
       expect(flow).toHaveLength(3000);
       expect(rig).toHaveLength(3000);
+      expect(voice).toHaveLength(3000);
       let max = 0;
       let atOrigin = 0;
       for (let i = 0; i < positions.length; i += 3) {
@@ -86,5 +87,15 @@ describe("particle sculptures", () => {
     const rigged = rig.filter((value) => value > 0).length / rig.length;
     expect(rigged).toBeGreaterThan(0.02);
     expect(rigged).toBeLessThan(0.3);
+  });
+
+  it("animates voice bars only on SpeakWell", () => {
+    for (const slug of ["morning-briefing", "repcounter", "trust-boundary"] as const) {
+      expect(buildSculpture(slug, 3000).voice.some((value) => value >= 0)).toBe(false);
+    }
+    const voice = buildSculpture("speakwell", 3000).voice;
+    const bars = voice.filter((value) => value >= 0).length / voice.length;
+    expect(bars).toBeGreaterThan(0.25);
+    expect(bars).toBeLessThan(0.5);
   });
 });

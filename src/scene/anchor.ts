@@ -1,4 +1,9 @@
-export type ScreenPoint = { x: number; y: number };
+export type ScreenPoint = {
+  x: number;
+  y: number;
+  /** 1 while the sculpture is whole, falling to 0 while it is apart between exhibits. */
+  presence?: number;
+};
 
 export type AnchorChannel = {
   publish: (point: ScreenPoint) => void;

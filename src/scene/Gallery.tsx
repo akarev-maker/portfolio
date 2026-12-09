@@ -41,6 +41,12 @@ const GLOW: Record<ExhibitSlug, THREE.Color> = {
   "trust-boundary": new THREE.Color("#f0b4a0"),
 };
 
+/** 1 while a sculpture is whole, 0 while it is apart: the callout line fades out between exhibits. */
+function presence(t: number) {
+  const x = Math.min(1, Math.max(0, (Math.min(t, 1 - t) - 0.04) / 0.14));
+  return 1 - x * x * (3 - 2 * x);
+}
+
 function isLowPower() {
   if (typeof window === "undefined") return false;
   const narrow = window.innerWidth < 768;
@@ -157,7 +163,10 @@ function ParticleSculpture({
   const light = useRef<THREE.PointLight>(null);
   const pair = useRef<number | null>(null);
   const direct = useRef<{ to: number; t: number; anchorFrom: THREE.Vector3; glowFrom: THREE.Color } | null>(null);
-  const scratch = useMemo(() => ({ anchor: new THREE.Vector3(), projected: new THREE.Vector3(), glow: new THREE.Color() }), []);
+  const scratch = useMemo(
+    () => ({ anchor: new THREE.Vector3(), projected: new THREE.Vector3(), glow: new THREE.Color(), presence: 1 }),
+    [],
+  );
   const time = useRef(0);
   const reducedRef = useRef(reducedMotion);
   reducedRef.current = reducedMotion;
@@ -188,7 +197,7 @@ function ParticleSculpture({
     // A jump that skips exhibits morphs straight from the current cloud to the destination.
     if (!direct.current && Math.abs(m.goal - m.pos) > 1.01) {
       const to = Math.round(m.goal);
-      retargetFromCurrent(geometry, sculptures(to), u.uMorph.value);
+      retargetFromCurrent(geometry, sculptures(to), u.uMorph.value, settings.turbulence);
       direct.current = { to, t: 0, anchorFrom: scratch.anchor.clone(), glowFrom: scratch.glow.clone() };
       pair.current = null;
     }
@@ -198,8 +207,10 @@ function ParticleSculpture({
       jump.t = Math.min(1, jump.t + delta / (reduced ? 0.3 : 1.15));
       u.uMorph.value = jump.t;
       const s = jump.t * jump.t * (3 - 2 * jump.t);
-      scratch.anchor.copy(jump.anchorFrom).lerp(ANCHORS[ORDER[jump.to]], s);
+      if (jump.t >= 0.5) scratch.anchor.copy(ANCHORS[ORDER[jump.to]]);
+      else scratch.anchor.copy(jump.anchorFrom);
       scratch.glow.copy(jump.glowFrom).lerp(GLOW[ORDER[jump.to]], s);
+      scratch.presence = presence(jump.t);
       if (jump.t >= 1) {
         m.pos = jump.to;
         direct.current = null;
@@ -214,8 +225,9 @@ function ParticleSculpture({
       }
       u.uMorph.value = t;
       const s = t * t * (3 - 2 * t);
-      scratch.anchor.copy(ANCHORS[ORDER[lo]]).lerp(ANCHORS[ORDER[lo + 1]], s);
+      scratch.anchor.copy(ANCHORS[ORDER[t < 0.5 ? lo : lo + 1]]);
       scratch.glow.copy(GLOW[ORDER[lo]]).lerp(GLOW[ORDER[lo + 1]], s);
+      scratch.presence = presence(t);
     }
 
     if (!reduced) time.current += delta;
@@ -239,6 +251,7 @@ function ParticleSculpture({
     anchorRef.current({
       x: (scratch.projected.x * 0.5 + 0.5) * state.size.width,
       y: (-scratch.projected.y * 0.5 + 0.5) * state.size.height,
+      presence: scratch.presence,
     });
   });
 
