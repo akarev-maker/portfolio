@@ -29,6 +29,10 @@ export function createParticleMaterial(): THREE.ShaderMaterial {
       uCurl: { value: 0 },
       uSize: { value: 13 },
       uIntensity: { value: 0.5 },
+      // 0 for a gentle scroll, 1 for a hard flick: the dust ring is thrown wider and spins faster.
+      uFling: { value: 0 },
+      // 0 → 1 as a band of light runs up a sculpture that has just locked into place; 1 when idle.
+      uSweep: { value: 1 },
       uPivot: { value: new THREE.Vector3(...CURL_PIVOT) },
       uAxis: { value: new THREE.Vector3(...CURL_AXIS) },
       uVoiceCenter: { value: new THREE.Vector3(...VOICE_RING.center) },
@@ -60,6 +64,8 @@ export function createParticleMaterial(): THREE.ShaderMaterial {
       uniform vec3 uVoiceCenter;
       uniform float uVoiceInner;
       uniform float uVoiceLength;
+      uniform float uFling;
+      uniform float uSweep;
 
       varying vec3 vColor;
 
@@ -128,19 +134,21 @@ export function createParticleMaterial(): THREE.ShaderMaterial {
         bool outgoing = uMorph < 0.5;
 
         vec3 middle = (from + to) * 0.5;
-        vec3 dust = mix(middle, middle * 0.25 + aScatter, uTurbulence);
+        float fling = uFling * uTurbulence;
+        vec3 thrown = aScatter * vec3(1.0 + 0.5 * fling, 1.0 + 0.25 * fling, 1.0 + 0.5 * fling);
+        vec3 dust = mix(middle, middle * 0.25 * (1.0 - 0.5 * fling) + thrown, uTurbulence);
         vec3 pos = outgoing ? mix(from, dust, leave) : mix(dust, to, arrive);
         float apart = outgoing ? leave : 1.0 - arrive;
 
         // The ring turns as you scroll, and drifts on its own while you hold it apart.
-        pos = spinY(pos, apart * (1.1 + aSeed * 0.8) * uTurbulence);
+        pos = spinY(pos, apart * (1.1 + aSeed * 0.8 + fling * (1.4 + aSeed * 1.6)) * uTurbulence);
         vec3 q = pos * 2.4 + aSeed * 11.0;
         vec3 swirl = vec3(
           sin(q.y + uTime * 0.9) + cos(q.z * 1.3 - uTime * 0.6),
           sin(q.z + uTime * 0.7) + cos(q.x * 1.2 + uTime * 0.5),
           sin(q.x + uTime * 0.8) + cos(q.y * 1.1 - uTime * 0.4)
         );
-        pos += swirl * (0.05 * apart + 0.003) * uTurbulence;
+        pos += swirl * (0.05 * apart * (1.0 + 1.2 * fling) + 0.003) * uTurbulence;
 
         vec4 mv = modelViewMatrix * vec4(pos, 1.0);
         gl_Position = projectionMatrix * mv;
@@ -152,8 +160,14 @@ export function createParticleMaterial(): THREE.ShaderMaterial {
 
         float lit = (outgoing ? pulse(aFlowFrom) : pulse(aFlowTo)) * (1.0 - apart);
         vec3 tone = toneColor(outgoing ? aToneFrom : aToneTo);
+        // Lock-in: a band of warm light climbs the finished sculpture, base to crown.
+        float bandY = mix(-1.05, 1.3, uSweep);
+        float band = exp(-pow((pos.y - bandY) / 0.13, 2.0)) * (1.0 - uSweep) * (1.0 - apart) * uTurbulence;
+
         vec3 color = mix(tone, vec3(0.8, 0.84, 0.9), apart);
-        float brightness = mix(0.35, 1.0, fract(aSeed * 13.7)) + glint * twinkle * 2.2 + lit * 1.8 + apart * 0.2;
+        color = mix(color, vec3(1.0, 0.86, 0.66), band * 0.55);
+        float brightness = mix(0.35, 1.0, fract(aSeed * 13.7)) + glint * twinkle * 2.2 + lit * 1.8
+          + apart * (0.2 + 0.3 * fling) + band * 2.2;
         vColor = color * brightness * uDim;
       }
     `,

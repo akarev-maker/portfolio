@@ -76,8 +76,12 @@ export function Gallery(props: GalleryProps): JSX.Element {
   );
 }
 
+/** How far the stage is between exhibits (0 whole, 1 fully apart) and which way it is travelling. */
+type Transit = { amount: number; dir: number };
+
 function Stage({ motion, reducedMotion, dimmed, pointer, onAnchor, lowPower }: GalleryProps & { lowPower: boolean }) {
   const dim = useRef(dimmed ? 0 : 1);
+  const transit = useRef<Transit>({ amount: 0, dir: 0 });
   const settings = motionSettings(reducedMotion);
 
   useFrame((_, delta) => {
@@ -87,9 +91,9 @@ function Stage({ motion, reducedMotion, dimmed, pointer, onAnchor, lowPower }: G
 
   return (
     <>
-      <CameraRig pointer={pointer} parallax={settings.parallax} dimmed={dimmed} />
+      <CameraRig pointer={pointer} parallax={settings.parallax} dimmed={dimmed} transit={transit} />
       <Architecture lowPower={lowPower} dim={dim} still={reducedMotion} />
-      <ParticleSculpture motion={motion} reducedMotion={reducedMotion} dim={dim} onAnchor={onAnchor} />
+      <ParticleSculpture motion={motion} reducedMotion={reducedMotion} dim={dim} onAnchor={onAnchor} transit={transit} />
       <Effects lowPower={lowPower} still={reducedMotion} />
     </>
   );
@@ -99,10 +103,12 @@ function CameraRig({
   pointer,
   parallax,
   dimmed,
+  transit,
 }: {
   pointer: MutableRefObject<{ x: number; y: number }>;
   parallax: number;
   dimmed: boolean;
+  transit: MutableRefObject<Transit>;
 }) {
   const look = useMemo(() => new THREE.Vector3(0, LOOK_Y, 0), []);
   const pan = useRef(0);
@@ -112,17 +118,22 @@ function CameraRig({
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(CAMERA.fov / 2));
     // On portrait screens, back away until about 3 m of the room fits across.
     const distance = Math.max(CAMERA.position[2], 1.5 / (tanHalf * camera.aspect));
-    camera.position.z += (distance - camera.position.z) * k;
     // With a drawer open on a wide screen, slide the view so the sculpture sits in the uncovered left part.
     const wide = state.size.width >= 768;
     const halfWidth = distance * tanHalf * camera.aspect;
     const goalPan = dimmed && wide ? halfWidth * 0.42 : 0;
     pan.current += (goalPan - pan.current) * (1 - Math.exp(-delta * 2.6));
 
-    const x = pan.current + pointer.current.x * 0.38 * parallax;
-    const y = CAMERA.position[1] + pointer.current.y * 0.14 * parallax;
+    // Between exhibits the camera eases back, rises a little and swings around the plinth in the
+    // direction of travel, then pushes in on the new piece as it forms. The room parallaxes past.
+    const a = transit.current.amount * parallax;
+    const swing = 0.11 * a * transit.current.dir;
+    const reach = distance + 0.65 * a;
+    const x = pan.current + pointer.current.x * 0.38 * parallax + Math.sin(swing) * reach;
+    const y = CAMERA.position[1] + pointer.current.y * 0.14 * parallax + 0.22 * a;
     camera.position.x += (x - camera.position.x) * k;
     camera.position.y += (y - camera.position.y) * k;
+    camera.position.z += (reach * Math.cos(swing) - camera.position.z) * k;
     look.set(pan.current + pointer.current.x * 0.08 * parallax, LOOK_Y, 0);
     camera.lookAt(look);
   });
@@ -134,11 +145,13 @@ function ParticleSculpture({
   reducedMotion,
   dim,
   onAnchor,
+  transit,
 }: {
   motion: StageMotion;
   reducedMotion: boolean;
   dim: MutableRefObject<number>;
   onAnchor: (point: ScreenPoint) => void;
+  transit: MutableRefObject<Transit>;
 }) {
   const [count, setCount] = useState(() => particleCount(window.innerWidth));
   const sculptures = useMemo(() => {
@@ -168,6 +181,10 @@ function ParticleSculpture({
     [],
   );
   const time = useRef(0);
+  const fling = useRef(0);
+  const heading = useRef(0);
+  const locked = useRef(Math.round(motion.state.pos));
+  const sweep = useRef(1);
   const reducedRef = useRef(reducedMotion);
   reducedRef.current = reducedMotion;
   const anchorRef = useRef(onAnchor);
@@ -211,8 +228,14 @@ function ParticleSculpture({
       else scratch.anchor.copy(jump.anchorFrom);
       scratch.glow.copy(jump.glowFrom).lerp(GLOW[ORDER[jump.to]], s);
       scratch.presence = presence(jump.t);
+      transit.current.dir = Math.sign(jump.to - locked.current) || transit.current.dir;
+      if (jump.t >= 0.97 && locked.current !== jump.to) {
+        locked.current = jump.to;
+        sweep.current = 0;
+      }
       if (jump.t >= 1) {
         m.pos = jump.to;
+        m.vel = 0;
         direct.current = null;
       }
     } else {
@@ -228,7 +251,26 @@ function ParticleSculpture({
       scratch.anchor.copy(ANCHORS[ORDER[t < 0.5 ? lo : lo + 1]]);
       scratch.glow.copy(GLOW[ORDER[lo]]).lerp(GLOW[ORDER[lo + 1]], s);
       scratch.presence = presence(t);
+      // The moment a sculpture is whole again, light runs up it.
+      const nearest = Math.round(m.pos);
+      if (Math.abs(m.pos - nearest) < 0.035 && nearest !== locked.current) {
+        locked.current = nearest;
+        sweep.current = 0;
+      }
+      if (Math.abs(m.vel) > 0.05) heading.current = Math.sign(m.vel);
+      transit.current.dir += (heading.current - transit.current.dir) * (1 - Math.exp(-delta * 3));
     }
+
+    // A hard flick (several exhibits a second) throws the dust wider and spins it faster.
+    // It rises quickly and fades slowly, so the flourish lasts through the transition.
+    const speed = direct.current ? 1.6 : Math.abs(m.vel);
+    const flingGoal = Math.min(1, Math.max(0, (speed - 0.9) / 2.6));
+    const flingRate = flingGoal > fling.current ? 9 : 1.4;
+    fling.current += (flingGoal - fling.current) * (1 - Math.exp(-delta * flingRate));
+    u.uFling.value = reduced ? 0 : fling.current;
+    sweep.current = Math.min(1, sweep.current + delta / 1.1);
+    u.uSweep.value = reduced ? 1 : sweep.current;
+    transit.current.amount = Math.sin(Math.PI * u.uMorph.value);
 
     if (!reduced) time.current += delta;
     u.uTime.value = time.current;

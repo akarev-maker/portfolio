@@ -107,7 +107,11 @@ export function App() {
       const slug = exhibits[index].slug;
       if (route.view !== "stage" || route.slug !== slug) go({ view: "stage", slug, caseOpen: false });
     };
-    const settle = () => show(motion.release(direction));
+    let lastMagnitude = 0;
+    const settle = () => {
+      lastMagnitude = 0;
+      show(motion.release(direction));
+    };
 
     const onWheel = (event: WheelEvent) => {
       if (blocked(event.target)) return;
@@ -115,7 +119,18 @@ export function App() {
       const raw = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
       const delta = raw * unit;
       if (delta === 0) return;
-      direction = Math.sign(delta);
+      const sign = Math.sign(delta);
+      const magnitude = Math.abs(delta);
+      // A gesture moves one exhibit; a trackpad's momentum tail after a hard flick is absorbed.
+      // A new swipe can start inside that tail once the stage has arrived: momentum only
+      // ever fades, so a clear rise in strength means a fresh push. Reversing always starts one.
+      const { spent, pos, goal } = motion.state;
+      const arrived = Math.abs(goal - pos) < 0.04;
+      const reversed = direction !== 0 && sign !== direction;
+      const fresh = arrived && magnitude > 12 && magnitude > lastMagnitude * 1.6;
+      if (spent && (reversed || fresh)) motion.release(direction);
+      lastMagnitude = magnitude;
+      direction = sign;
       // About one full trackpad swipe, or eight mouse-wheel notches, per exhibit.
       show(motion.scrub(delta / WHEEL_PER_EXHIBIT));
       window.clearTimeout(idle);
